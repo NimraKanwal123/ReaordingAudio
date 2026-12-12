@@ -80,13 +80,25 @@ export default function AudioRecorder() {
         if (event.data.size > 0) {
           chunksRef.current.push(event.data);
           //* this is just to see data
-          console.log("EVENT FIRED");
-          console.log("Blob:", event.data);
-          console.log("Size:", event.data.size);
-          console.log(recorder.state);
-          const buffer = await event.data.arrayBuffer();
-          const bytes = new Uint8Array(buffer);
-          console.log(bytes);
+          //   console.log("EVENT FIRED");
+          //   console.log("Blob:", event.data);
+          //   console.log("Size:", event.data.size);
+          //   console.log(recorder.state);
+          //   const buffer = await event.data.arrayBuffer();
+          //   const bytes = new Uint8Array(buffer);
+          //   console.log(bytes);
+
+          if (audioUrlRef.current) {
+            URL.revokeObjectURL(audioUrlRef.current);
+          }
+
+          const blob = new Blob(chunksRef.current, {
+            type: recorder.mimeType || event.data.type || "audio/webm",
+          });
+
+          const url = URL.createObjectURL(blob);
+          audioUrlRef.current = url;
+          setAudioUrl(url);
         }
       };
 
@@ -141,6 +153,9 @@ export default function AudioRecorder() {
     stopClock();
     elapsedRef.current += Date.now() - startedAtRef.current;
     setElapsedMs(elapsedRef.current);
+
+    // to get data when paused
+    recorder.requestData();
     recorder.pause();
     setPaused(true);
   }
