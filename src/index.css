@@ -232,3 +232,39 @@ h1 {
         transition-duration: 0.01ms !important;
     }
 }
+
+/* Live audio waveform */
+.audioWaveform {
+    margin-top: 24px;
+    padding: 18px;
+    border: 1px solid #302d39;
+    border-radius: 18px;
+    background: #141319;
+}
+
+.waveform-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+}
+
+.live-voice-label {
+    color: #aaa6b5;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+}
+
+.loudness-level {
+    color: #ff5263;
+    font-variant-numeric: tabular-nums;
+}
+
+.waveform-canvas {
+    display: block;
+    width: 100%;
+    height: 140px;
+    border-radius: 10px;
+    background: #0d0c11;
+}

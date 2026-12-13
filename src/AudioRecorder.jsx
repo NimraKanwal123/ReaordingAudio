@@ -9,26 +9,64 @@ function formatTime(milliseconds) {
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
+function prepareCanvas(canvas) {
+  if (!canvas) return null;
+
+  const context = canvas.getContext("2d");
+  if (!canvas) return null;
+
+  const { width, height } = canvas.getBoundingClientRect();
+  const ratio = window.devicePixelRatio || 1;
+
+  canvas.width = ratio * width;
+  canvas.height = ratio * height;
+
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  return { context, width, height };
+}
+
 export default function AudioRecorder() {
+  //* recording and pause
   const [recording, setRecording] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [elapsedMs, setElapsedMs] = useState(0);
+  //* url and error
   const [audioUrl, setAudioUrl] = useState("");
   const [error, setError] = useState("");
+  //* time in milliseconds
+  const [elapsedMs, setElapsedMs] = useState(0);
 
+  //* to measure time
   const intervalRef = useRef(null);
   const elapsedRef = useRef(0);
   const startedAtRef = useRef(0);
-
+  //* to record and url
   const streamRef = useRef(null);
   const recorderRef = useRef(null);
   const chunksRef = useRef([]);
   const audioUrlRef = useRef("");
+  //* display audio waveform
+  const canvasRef = useRef(null);
+  const audioContextRef = useRef(null); //
+  const analyzerRef = useRef(null);
+  const sourceRef = useRef(null); //
+  const frequencyDataRef = useRef(null);
+  const animationFrameRef = useRef(null); //
 
   useEffect(() => {
     return () => {
       window.clearInterval(intervalRef.current);
+      window.cancelAnimationFrame(animationFrameRef.current);
+
       streamRef.current?.getTracks().forEach((track) => track.stop());
+      sourceRef.current?.disconnect();
+      analyzerRef.current?.disconnect();
+
+      if (
+        audioContextRef.current &&
+        audioContextRef.current.state !== "closed"
+      ) {
+        void audioContextRef.current.close();
+      }
 
       if (audioUrlRef.current) {
         URL.revokeObjectURL(audioUrlRef.current);
@@ -46,6 +84,100 @@ export default function AudioRecorder() {
     intervalRef.current = window.setInterval(() => {
       setElapsedMs(elapsedRef.current + Date.now() - startedAtRef.current);
     }, 200);
+  }
+
+  function clearCanvas() {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const prepared = prepareCanvas(canvas);
+    if (!prepared) return;
+
+    const { context, width, height } = prepared;
+    context.clearRect(0, 0, width, height);
+  }
+
+  function stopAnalyzerLoop() {
+    window.cancelAnimationFrame(animationFrameRef.current);
+    animationFrameRef.current = null;
+
+    clearCanvas();
+  }
+
+  function startAnalyzerLoop() {
+    const analyzer = analyzerRef.current;
+    const canvas = canvasRef.current;
+
+    if (!analyzer || !canvas) return;
+
+    const data = frequencyDataRef.current;
+    if (!data) return;
+
+    function draw() {
+      const prepared = prepareCanvas(canvas);
+      if (!prepared) return;
+
+      const { context, width, height } = prepared;
+      analyzer.getByteFrequencyData(data);
+      context.clearRect(0, 0, width, height);
+
+      const barCount = 70;
+      const spacing = width / barCount;
+      const barWidth = Math.max(1, Math.min(3, spacing - 1));
+      context.fillStyle = "#d3d3d3";
+
+      //* to calculate barHeight, x and y position
+      for (let i = 0; i < barCount; i++) {
+        const value = data[Math.floor((i * data.length) / barCount)];
+        const barHeight = Math.max(2, (value / 255) * height);
+        const x = i * spacing + (spacing - barWidth) / 2;
+        const y = (height - barHeight) / 2;
+
+        context.fillRect(x, y, barWidth, barHeight);
+      }
+
+      //* requestAnimationFrame(draw) tells the browser to execute the draw function again on the next animation frame, allowing the audio bars to update continuously with changing frequency data.
+      animationFrameRef.current = requestAnimationFrame(draw);
+    }
+
+    draw();
+  }
+
+  async function setupAnalyzer(stream) {
+    const audioContext = new AudioContext();
+    const analyzer = audioContext.createAnalyser();
+
+    analyzer.fftSize = 256;
+    analyzer.smoothingTimeConstant = 0.82;
+
+    const source = audioContext.createMediaStreamSource(stream);
+    source.connect(analyzer);
+
+    audioContextRef.current = audioContext;
+    analyzerRef.current = analyzer;
+    sourceRef.current = source;
+
+    frequencyDataRef.current = new Uint8Array(analyzer.frequencyBinCount);
+
+    await audioContext.resume();
+
+    startAnalyzerLoop();
+  }
+
+  function cleanupAnalyzer() {
+    stopAnalyzerLoop();
+
+    sourceRef.current?.disconnect();
+
+    if (audioContextRef.current?.state !== "closed") {
+      void audioContextRef.current?.close();
+    }
+
+    animationFrameRef.current = null;
+    sourceRef.current = null;
+    analyzerRef.current = null;
+    audioContextRef.current = null;
+    frequencyDataRef.current = null;
   }
 
   async function startRecording() {
@@ -71,6 +203,8 @@ export default function AudioRecorder() {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
 
+      await setupAnalyzer(stream);
+
       const recorder = new MediaRecorder(stream);
       recorderRef.current = recorder;
 
@@ -84,9 +218,9 @@ export default function AudioRecorder() {
           //   console.log("Blob:", event.data);
           //   console.log("Size:", event.data.size);
           //   console.log(recorder.state);
-          //   const buffer = await event.data.arrayBuffer();
-          //   const bytes = new Uint8Array(buffer);
-          //   console.log(bytes);
+          const buffer = await event.data.arrayBuffer();
+          const bytes = new Uint8Array(buffer);
+          console.log(bytes);
 
           if (audioUrlRef.current) {
             URL.revokeObjectURL(audioUrlRef.current);
@@ -132,6 +266,7 @@ export default function AudioRecorder() {
       setPaused(false);
       startClock();
     } catch (recordingError) {
+      cleanupAnalyzer();
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
       recorderRef.current = null;
@@ -157,6 +292,7 @@ export default function AudioRecorder() {
     // to get data when paused
     recorder.requestData();
     recorder.pause();
+    stopAnalyzerLoop();
     setPaused(true);
   }
 
@@ -165,6 +301,7 @@ export default function AudioRecorder() {
     if (!recorder || recorder.state !== "paused") return;
 
     recorder.resume();
+    startAnalyzerLoop();
     setPaused(false);
     startClock();
   }
@@ -179,6 +316,7 @@ export default function AudioRecorder() {
 
     stopClock();
     setElapsedMs(elapsedRef.current);
+    stopAnalyzerLoop();
     recorder.stop();
   }
 
@@ -200,6 +338,15 @@ export default function AudioRecorder() {
         <p className="eyebrow">AUDIO WORKSPACE</p>
         <h1 id="studio-title">Recording Studio</h1>
         <p className="subtitle">Capture a voice memo right in your browser.</p>
+
+        {/* Display audio waveform  */}
+        <div className="audioWaveform">
+          <div className="waveform-header">
+            <span className="live-voice-label">LIVE VOICE</span>
+          </div>
+
+          <canvas ref={canvasRef} className="waveform-canvas" role="img" />
+        </div>
 
         <div className={`timer ${recording && !paused ? "is-recording" : ""}`}>
           <span className="recording-indicator" aria-hidden="true" />
