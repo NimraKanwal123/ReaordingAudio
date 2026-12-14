@@ -18,8 +18,14 @@ function prepareCanvas(canvas) {
   const { width, height } = canvas.getBoundingClientRect();
   const ratio = window.devicePixelRatio || 1;
 
-  canvas.width = ratio * width;
-  canvas.height = ratio * height;
+  const pixelWidth = Math.round(ratio * width);
+  const pixelHeight = Math.round(ratio * height);
+
+  //* It only updates the internal canvas dimensions when the visible size changes. Assigning canvas.width or canvas.height clears the canvas, so this check prevents unnecessary clearing during every animation frame.
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+  }
 
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   return { context, width, height };
@@ -46,11 +52,12 @@ export default function AudioRecorder() {
   const audioUrlRef = useRef("");
   //* display audio waveform
   const canvasRef = useRef(null);
-  const audioContextRef = useRef(null); //
+  const audioContextRef = useRef(null);
   const analyzerRef = useRef(null);
-  const sourceRef = useRef(null); //
+  const sourceRef = useRef(null);
   const frequencyDataRef = useRef(null);
-  const animationFrameRef = useRef(null); //
+  const animationFrameRef = useRef(null);
+  const waveHistoryRef = useRef([]);
 
   useEffect(() => {
     return () => {
@@ -113,28 +120,43 @@ export default function AudioRecorder() {
     const data = frequencyDataRef.current;
     if (!data) return;
 
+    cancelAnimationFrame(animationFrameRef.current);
+
     function draw() {
       const prepared = prepareCanvas(canvas);
       if (!prepared) return;
 
       const { context, width, height } = prepared;
       analyzer.getByteFrequencyData(data);
-      context.clearRect(0, 0, width, height);
 
+      let frequencySum = 0;
       const barCount = 70;
-      const spacing = width / barCount;
-      const barWidth = Math.max(1, Math.min(3, spacing - 1));
+
+      for (let i = 0; i < data.length; i++) {
+        frequencySum += data[i];
+      }
+
+      const averageFrequency = frequencySum / data.length;
+      const newBarHeight = Math.max(2, (averageFrequency / 255) * height);
+
+      waveHistoryRef.current.push(newBarHeight);
+
+      if (waveHistoryRef.current.length > barCount) {
+        waveHistoryRef.current.shift();
+      }
+      context.clearRect(0, 0, width, height);
       context.fillStyle = "#d3d3d3";
 
+      const spacing = width / barCount;
+      const barWidth = Math.max(1, Math.min(3, spacing - 1));
+
       //* to calculate barHeight, x and y position
-      for (let i = 0; i < barCount; i++) {
-        const value = data[Math.floor((i * data.length) / barCount)];
-        const barHeight = Math.max(2, (value / 255) * height);
-        const x = i * spacing + (spacing - barWidth) / 2;
+      waveHistoryRef.current.forEach((barHeight, index) => {
+        const x = index * spacing + (spacing - barWidth) / 2;
         const y = (height - barHeight) / 2;
 
         context.fillRect(x, y, barWidth, barHeight);
-      }
+      });
 
       //* requestAnimationFrame(draw) tells the browser to execute the draw function again on the next animation frame, allowing the audio bars to update continuously with changing frequency data.
       animationFrameRef.current = requestAnimationFrame(draw);
@@ -182,6 +204,7 @@ export default function AudioRecorder() {
 
   async function startRecording() {
     setError("");
+    waveHistoryRef.current = [];
 
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
       setError("Audio recording is not supported in this browser.");
